@@ -68,13 +68,15 @@ pub fn render(src: &str) -> Rendered {
                     let base = explicit
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| slugify(&text));
-                    let n = used.entry(base.clone()).or_insert(0);
-                    let id = if *n == 0 {
-                        base.clone()
-                    } else {
-                        format!("{base}-{n}")
-                    };
-                    *n += 1;
+                    // Reserve the emitted ID, not just its base: another heading
+                    // can itself slugify to a suffix such as "example-1".
+                    let mut id = base.clone();
+                    while used.contains_key(&id) {
+                        let n = used.entry(base.clone()).or_default();
+                        *n += 1;
+                        id = format!("{base}-{n}");
+                    }
+                    used.insert(id.clone(), 0);
                     if let Event::Start(Tag::Heading { id: slot, .. }) = &mut events[start] {
                         *slot = Some(CowStr::from(id.clone()));
                     }
@@ -184,6 +186,32 @@ mod tests {
         let ids: Vec<_> = r.headings.iter().map(|h| h.id.as_str()).collect();
         assert_eq!(ids, ["first-part", "sub", "first-part-1"]);
         assert!(r.html.contains("<h2 id=\"first-part\"><a class=\"anchor\""));
+    }
+
+    #[test]
+    fn suffixed_heading_ids_are_unique() {
+        for (src, expected) in [
+            (
+                "## Example\n## Example\n## Example 1",
+                ["example", "example-1", "example-1-1"],
+            ),
+            (
+                "## Example\n## Example 1\n## Example",
+                ["example", "example-1", "example-2"],
+            ),
+            (
+                "## Example\n## Other {#example-1}\n## Example",
+                ["example", "example-1", "example-2"],
+            ),
+        ] {
+            let r = render(src);
+            let ids: Vec<_> = r.headings.iter().map(|h| h.id.as_str()).collect();
+            assert_eq!(ids, expected);
+            for id in expected {
+                assert_eq!(r.html.matches(&format!("id=\"{id}\"")).count(), 1);
+                assert!(r.html.contains(&format!("href=\"#{id}\"")));
+            }
+        }
     }
 
     #[test]
